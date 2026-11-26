@@ -6,70 +6,68 @@ import pandas as pd
 from mgp.analysis import data as V
 from mgp.analysis.stats import ARCH, ORDER, TN, measures, pct, present
 
-LEV = {0.0: '0 (reference)', 0.01: '0.01', 0.1: '0.1', 1.0: '1', 10.0: '10', 'pure_noise': 'pure noise'}
-CONDS = ('clean', 'pure_noise', 'random_ic', 'inverted', 'inverted_all')
-LAB = {'clean': 'noise-free', 'pure_noise': 'pure noise', 'random_ic': 'random IC', 'inverted': 'inverted, best', 'inverted_all': 'inverted, worst'}
+LEV = {'0': '0 (reference)', 'pure_noise': 'pure noise'}
+NOISE_ORDER = ('0', '0.01', '0.1', '1', '10', 'pure_noise')
+CONDS = ('normal', 'pure_noise', 'random_ic', 'inverted', 'inverted_all')
+LAB = {'normal': 'noise-free', 'pure_noise': 'pure noise', 'random_ic': 'random IC', 'inverted': 'inverted, best', 'inverted_all': 'inverted, worst'}
 COV = ('component', 'cooccurrence', 'composite')
 
 
 def level(cond):
-    if cond in LEV:
-        return LEV[cond]
-    return f'{cond:g}' if isinstance(cond, float) else str(cond).replace('_', ' ')
+    return LEV.get(cond, str(cond).replace('_', ' '))
 
 
-def noise_metrics(R, cond):
+def noise_metrics(R, cond, reference):
     X = [r['res'][cond] for r in R]
-    ref = [r['res'][0.0] for r in R]
     n = len(X)
-    sym = [x['symbolic'] for x in X if x['symbolic'] is not None]
-    first = [x['first_divergence'] for x in X if x['first_divergence'] is not None]
-    ic = sum(x['ic'] for x in X)
-    el = sum(x['elite'] for x in X)
-    reference = cond == 0.0
+    first = [x['first_divergence'] for x in X if x.get('first_divergence') is not None]
+    ic = sum(x.get('ic', 0) for x in X)
+    el = sum(x.get('elite', 0) for x in X)
     return {'runs': n, 'built': 100 * sum(x['built'] for x in X) / n, 'num': 100 * sum(x['numerical'] for x in X) / n,
-            'sym': 100 * sum(sym) / len(sym) if sym else None, 'overlap': 100 * sum(x['jaccard'] for x in X) / n,
-            'identical': 100 * sum(x['hash'] == y['hash'] for x, y in zip(X, ref)) / n,
+            'sym': 100 * sum(x['symbolic'] for x in X) / n, 'overlap': 100 * sum(x['jaccard'] for x in X) / n,
+            'identical': 100 * sum(x['identical'] for x in X) / n,
             'first_median': None if reference or not first else statistics.median(first),
             'ic_changed': None if reference or not ic else 100 * sum(x['ic_real'] + x['ic_equiv'] for x in X) / ic,
             'elite_changed': None if reference or not el else 100 * sum(x['elite_real'] + x['elite_equiv'] for x in X) / el}
 
 
 def noise_table(res):
-    res = [r for r in res if 0.0 in r['res']]
-    conds = [c for c in res[0]['res'] if all(c in r['res'] for r in res)]
+    reference = NOISE_ORDER[0]
+    res = [r for r in res if reference in r['res']]
+    conds = [c for c in NOISE_ORDER if all(c in r['res'] for r in res)]
+    conds += [c for c in res[0]['res'] if c not in conds and all(c in r['res'] for r in res)]
     out = {'pairs': len(res), 'all': {}, 'target': {}, 'targets': len({r['target'] for r in res})}
     for cond in conds:
-        out['all'][level(cond)] = noise_metrics(res, cond)
+        out['all'][level(cond)] = noise_metrics(res, cond, cond == reference)
         for t in ORDER:
             sub = [r for r in res if r['target'] == t]
             if sub:
-                out['target'].setdefault(TN[t], {})[level(cond)] = noise_metrics(sub, cond)
+                out['target'].setdefault(TN[t], {})[level(cond)] = noise_metrics(sub, cond, cond == reference)
     fmt = lambda x: '--' if x is None else f'{x:.1f}'
     lines = []
     for c in conds:
         m = out['all'][level(c)]
-        ref = c == 0.0
-        lines.append(' & '.join([level(c), fmt(m['identical']), '--' if ref else f"{m['first_median']:.0f}",
+        ref = c == reference
+        lines.append(' & '.join([level(c), fmt(m['identical']), '--' if ref or m['first_median'] is None else f"{m['first_median']:.0f}",
                                  '--' if ref or m['ic_changed'] is None else f"{m['ic_changed']:.2f}",
                                  '--' if ref or m['elite_changed'] is None else f"{m['elite_changed']:.2f}", fmt(m['overlap'])]) + ' \\\\')
     return out, lines
 
 
-def labels_table(frame):
+def labels_table(res):
     rows = []
-    conds = [c for c in CONDS if all(c in r for r in frame.result)]
-    for r in frame.itertuples():
+    conds = [c for c in CONDS if all(c in r['res'] for r in res)]
+    for r in res:
         for cond in conds:
-            v = r.result[cond]
-            rows.append({'target': r.target, 'case_id': r.case_id, 'rep': r.rep, 'cond': cond, 'built': v['built'], 'num': v['numerical'],
-                         'sym': int(v['symbolic'] == 1), 'overlap': v['jaccard'], **{a: v[a] for a in ARCH.values()}})
+            v = r['res'][cond]
+            rows.append({'target': r['target'], 'case_id': r['case_id'], 'rep': r['rep'], 'cond': cond, 'built': v['built'], 'num': v['numerical'],
+                         'sym': int(v['symbolic'] == 1), 'overlap': v['jaccard'], **{a: v[c] for a, c in ARCH.items()}})
     X = pd.DataFrame(rows)
     ts = present(ORDER, X.target)
-    for a, col in ARCH.items():
+    for a in ARCH:
         for t in ts:
             sel = (X.target == t).to_numpy()
-            m = measures(t, X.loc[sel, col].to_numpy(dtype=np.uint64))
+            m = measures(t, X.loc[sel, a].to_numpy(dtype=np.uint64))
             for g in COV:
                 X.loc[sel, f'{a}_{g}'] = 100 * np.asarray(m[g], dtype=float)
     out, lines = {}, []
@@ -90,6 +88,6 @@ def labels_table(frame):
 def select(res, filters):
     if not filters:
         return res
-    keep = set(V.where(pd.DataFrame([{**{k: r[k] for k in ('target', 'strategy', 'im', 'size', 'esel', 'esur', 'rep')}, 'i': i}
+    keep = set(V.where(pd.DataFrame([{**{k: r[k] for k in ('target', 'strategy', 'im', 'size', 'ratio', 'esel', 'esur', 'rep')}, 'i': i}
                                      for i, r in enumerate(res)]), filters).i)
     return [r for i, r in enumerate(res) if i in keep]

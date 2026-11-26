@@ -1,8 +1,12 @@
+import hashlib
+
 import numpy as np
 import pandas as pd
 
+from mgp.analysis import data as V
 from mgp.analysis.data import FACTORS, levels
-from mgp.analysis.stats import ARCH, GOALS, ORDER, SN, TN, V2_ORDER, bold, holm, mcnemar, mean_or_nan, measures, num, pct, present, row_label, signed_rank
+from mgp.analysis.stats import (ARCH, GOALS, ORDER, SN, TN, V2_ORDER, bold, holm, mcnemar, mean_or_nan, measures, num, pct, present, row_label,
+                                 signed_rank)
 
 KEYS = list(FACTORS)
 
@@ -17,11 +21,15 @@ def complete(frame):
     return frame[frame.rep.isin(per_rep[per_rep == cells].index)].reset_index(drop=True)
 
 
+def targets(df):
+    return present(ORDER, df.target)
+
+
 def frame(raw):
     S1 = complete(raw)
-    S1['sym'] = (S1.symbolic_recovery == 1).astype(int)
-    S1['test_e'] = S1.test_rmse.fillna(np.inf)
-    S1['train_e'] = S1.train_rmse.fillna(np.inf)
+    S1['sym'] = (S1.symbolic == 1).astype(int)
+    S1['test_e'] = S1.test_error.astype(float).fillna(np.inf)
+    S1['train_e'] = S1.train_error.astype(float).fillna(np.inf)
     for a, c in ARCH.items():
         for g in GOALS:
             S1[f'{a}_{g}'] = np.nan
@@ -30,12 +38,8 @@ def frame(raw):
             m = measures(t, S1.loc[sel, c].to_numpy(dtype=np.uint64))
             for g in GOALS:
                 S1.loc[sel, f'{a}_{g}'] = 100 * np.asarray(m[g], dtype=float)
-    S1['BA_size'], S1['BBA_size'], S1['FBBA_size'] = S1.base_fitness_entries, S1.bb_snapshot_entries, S1.best_bb_entries
+        S1[f'{a}_size'] = S1[f'{a}_entries']
     return S1
-
-
-def targets(df):
-    return present(ORDER, df.target)
 
 
 def cell(df, ref, f=None, v=None):
@@ -89,16 +93,14 @@ def single_table(S1, cols, fmt, rows, ref):
 
 def tables(S1, rows, ref):
     out = {}
-    cols = [('built', 'evaluated_target_ever', 'rate'), ('num', 'test_success', 'rate'), ('sym', 'sym', 'rate'), ('train', 'train_e', 'rmse'),
-            ('test', 'test_e', 'rmse')]
+    cols = [('built', 'built', 'rate'), ('num', 'numerical', 'rate'), ('sym', 'sym', 'rate'), ('train', 'train_e', 'rmse'), ('test', 'test_e', 'rmse')]
     fmt = {'built': pct, 'num': pct, 'sym': pct, 'train': num, 'test': num}
     v, s = single_table(S1, cols, fmt, rows, ref)
     out['recovery'] = {'values': v, 'bold': s, 'lines': [' & '.join([row_label(ref, f, x)] + [bold(fmt[k](v[i][k]), s[k][i]) for k, _, _ in cols])
                                                         for i, (f, x) in enumerate(rows)]}
-    covg = ('component', 'cooccurrence', 'composite', 'highpower')
     for a in ARCH:
-        cols = [('size', f'{a}_size', 'cont')] + [(g, f'{a}_{g}', 'cont') for g in covg]
-        fmt = {'size': pct, **{g: pct for g in covg}}
+        cols = [('size', f'{a}_size', 'cont')] + [(g, f'{a}_{g}', 'cont') for g in GOALS]
+        fmt = {'size': pct, **{g: pct for g in GOALS}}
         v, s = single_table(S1, cols, fmt, rows, ref)
         out[a] = {'values': v, 'bold': s, 'cells': [[bold(fmt[k](v[i][k]), s[k][i]) for k, _, _ in cols] for i in range(len(rows))]}
     vals = []
@@ -107,8 +109,8 @@ def tables(S1, rows, ref):
         g = []
         for t, z in y.groupby('target'):
             b = z.loc[z.train_e.idxmin()]
-            g.append({'built': int(z.evaluated_target_ever.max()), 'num': int(z.test_success.max()), 'sym': int(z.sym.max()),
-                      'train': float(b.train_e), 'test': float(b.test_e), 'target': t})
+            g.append({'built': int(z.built.max()), 'num': int(z.numerical.max()), 'sym': int(z.sym.max()), 'train': float(b.train_e),
+                      'test': float(b.test_e), 'target': t})
         g = pd.DataFrame(g)
         vals.append({'built': int(g.built.sum()), 'num': int(g.num.sum()), 'sym': int(g.sym.sum()), 'train': float(g.train.mean()),
                      'test': float(g.test.mean())})
@@ -125,7 +127,7 @@ def group_lists(S1, rows, ref):
         m = np.ones(len(S1), dtype=bool)
         for k, val in cond.items():
             m &= (S1[k] == val).to_numpy()
-        g = S1[m].groupby('target').agg(built=('evaluated_target_ever', 'max'), num=('test_success', 'max'), sym=('sym', 'max'))
+        g = S1[m].groupby('target').agg(built=('built', 'max'), num=('numerical', 'max'), sym=('sym', 'max'))
         out.append({c: [n for n in V2_ORDER if any(TN[t] == n and g.loc[t, c] == 1 for t in g.index)] for c in ('built', 'num', 'sym')})
     return out
 
@@ -139,7 +141,7 @@ def ratio_coverage(S1, panels=PANELS):
         x = S1[S1.target == t]
         if not len(x):
             continue
-        m = measures(t, x.bb_snapshot.to_numpy(dtype=np.uint64))[g]
+        m = measures(t, x.BBA_mask.to_numpy(dtype=np.uint64))[g]
         for s in res['strategies']:
             for im in res['im']:
                 res[f'{t}|{g}|{lab(s, im)}'] = [100 * mean_or_nan(m[((x.strategy == s) & (x.im == im) & (x.ratio == r)).to_numpy()])
@@ -148,7 +150,5 @@ def ratio_coverage(S1, panels=PANELS):
 
 
 def load(path, filters=None):
-    import hashlib
-    from mgp.analysis import data as V
     key = 'study1_frame' + ('' if not filters else '_' + hashlib.sha256(repr(sorted(filters.items())).encode()).hexdigest()[:6])
-    return V.cached(key, path, lambda: frame(V.where(V.study1(path), filters)))
+    return V.cached(key, path, lambda: frame(V.where(V.derivations(path), filters)))

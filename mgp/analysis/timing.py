@@ -1,14 +1,13 @@
 import numpy as np
 
 from mgp.analysis import data as V
+from mgp.analysis.groups import seconds
 from mgp.analysis.stats import STRATS, present
 
 
-def frame(path6, target, time='search_and_archives', filters=None, diversity=False):
-    t6 = V.where(V.study6(path6), filters)
-    t6 = t6[t6.target == target].copy()
-    t6['seconds'] = V.study6_seconds(t6, time, diversity)
-    return t6
+def frame(path6, target, time='search_and_archives', filters=None):
+    t6 = V.where(V.derivations(path6, target), filters)
+    return t6.assign(seconds=seconds(t6, time))
 
 
 def columns(x, ref):

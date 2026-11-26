@@ -6,49 +6,48 @@ from mgp.analysis.stats import ARCH, ORDER, TN, holm, mcnemar, measures, present
 
 def datasets_table(X):
     X = X.copy()
-    X['sym'] = (X.symbolic_recovery == 1).astype(int)
+    X['sym'] = (X.symbolic == 1).astype(int)
     X['comp'] = np.nan
     for t in X.target.unique():
         sel = (X.target == t).to_numpy()
-        X.loc[sel, 'comp'] = 100 * np.asarray(measures(t, X.loc[sel, 'bb_snapshot'].to_numpy(dtype=np.uint64))['component'], dtype=float)
+        X.loc[sel, 'comp'] = 100 * np.asarray(measures(t, X.loc[sel, 'BBA_mask'].to_numpy(dtype=np.uint64))['component'], dtype=float)
     recs, p_rec, p_cov = [], [], []
     for t in ORDER:
         y = X[X.target == t]
         if not len(y):
             continue
-        per_set = y.groupby('dataset_replica').test_success.mean() * 100
-        rec = {'target': TN[t], 'derivations': int(len(y)), 'sets': int(y.dataset_replica.nunique()),
-               'per_config_set': int(len(y) / y.config_id.nunique() / y.dataset_replica.nunique()), 'configs': int(y.config_id.nunique()),
-               'num': 100 * y.test_success.mean(), 'sym': 100 * y.sym.mean(), 'set_min': float(per_set.min()), 'set_max': float(per_set.max()),
+        per_set = y.groupby('d').numerical.mean() * 100
+        rec = {'target': TN[t], 'derivations': int(len(y)), 'sets': int(y.d.nunique()),
+               'per_config_set': int(len(y) / y.config_id.nunique() / y.d.nunique()), 'configs': int(y.config_id.nunique()),
+               'num': 100 * y.numerical.mean(), 'sym': 100 * y.sym.mean(), 'set_min': float(per_set.min()), 'set_max': float(per_set.max()),
                'comp': float(y.comp.mean())}
         for cfg, z in y.groupby('config_id'):
-            tab = z.groupby('dataset_replica').test_success.agg(['sum', 'size'])
+            tab = z.groupby('d').numerical.agg(['sum', 'size'])
             k = tab['sum'].to_numpy()
             n = tab['size'].to_numpy()
             p_rec.append((TN[t], 1.0 if k.sum() in (0, n.sum()) else float(chi2_contingency(np.c_[k, n - k])[1])))
-            groups = [g.comp.to_numpy() for _, g in z.groupby('dataset_replica')]
+            groups = [g.comp.to_numpy() for _, g in z.groupby('d')]
             allv = np.concatenate(groups)
             p_cov.append((TN[t], 1.0 if np.all(allv == allv[0]) else float(kruskal(*groups).pvalue)))
         recs.append(rec)
-    for key, plist in (('rec_effect', p_rec), ('cov_effect', p_cov)):
+    for name, plist in (('rec_effect', p_rec), ('cov_effect', p_cov)):
         adj = holm([p for _, p in plist])
         for r in recs:
-            r[key] = int(sum(1 for (t, _), a in zip(plist, adj) if t == r['target'] and a < 0.05))
-            r[key + '_raw'] = int(sum(1 for (t, p) in plist if t == r['target'] and p < 0.05))
+            r[name] = int(sum(1 for (t, _), a in zip(plist, adj) if t == r['target'] and a < 0.05))
+            r[name + '_raw'] = int(sum(1 for (t, p) in plist if t == r['target'] and p < 0.05))
     return recs
 
 
 def training_table(T):
-    T = T.rename(columns={'training_size': 'n'}).copy()
-    T['num'] = T.test_success
-    T['sym'] = (T.symbolic_recovery == 1).astype(int)
-    T['built'] = T.evaluated_target_ever
+    T = T.copy()
+    T['n'] = T.condition.astype(int)
+    T['num'] = T.numerical
+    T['sym'] = (T.symbolic == 1).astype(int)
     for a, c in ARCH.items():
-        T[a] = T[c]
         T[f'{a}_component'] = np.nan
         for t in present(ORDER, T.target):
             sel = (T.target == t).to_numpy()
-            T.loc[sel, f'{a}_component'] = 100 * np.asarray(measures(t, T.loc[sel, a].to_numpy(dtype=np.uint64))['component'])
+            T.loc[sel, f'{a}_component'] = 100 * np.asarray(measures(t, T.loc[sel, c].to_numpy(dtype=np.uint64))['component'])
     cols = [('num', 'num'), ('sym', 'sym')] + [(a, f'{a}_component') for a in ARCH]
     key = ['target', 'config_id', 'rep']
     sizes = sorted(T.n.unique(), reverse=True)

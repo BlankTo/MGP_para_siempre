@@ -3,8 +3,8 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
+from mgp.analysis.data import log
 from mgp.analysis.stats import SN
-from mgp.progress import log
 
 INK, INK2, GRIDC = '#1f1f1e', '#52514e', '#e4e3df'
 COL = {'standard': '#2a78d6', 'revisit_ic': '#eb6834', 'constructive': '#1baf7a'}
@@ -24,6 +24,8 @@ STYLES = {
     'workspace': {**{k: v for k, v in BASE.items() if k not in ('axes.labelsize', 'axes.linewidth', 'xtick.major.width', 'ytick.major.width')},
                   'axes.titlesize': 7.5, 'font.size': 7.0, 'lines.linewidth': 1.3, 'xtick.labelsize': 6.0, 'ytick.labelsize': 6.0},
 }
+ROWS = (('BBA', 'BA and BBA'), ('FBBA', 'FBBA'))
+BOUNDED_ROWS = (('BA', 'BA'), ('BBA', 'BBA'), ('FBBA', 'FBBA'))
 
 
 def use(name):
@@ -43,17 +45,12 @@ def goal_legend(fig, y):
     fig.legend(h, [lab for _, lab, _, _, _ in GOALS], loc='lower center', bbox_to_anchor=(0.5, y), ncol=3, handlelength=3.0, columnspacing=1.6)
 
 
-ROWS = (('BBA', 'BA and BBA'), ('FBBA', 'FBBA'))
-BOUNDED_ROWS = (('BA', 'BA'), ('BBA', 'BBA'), ('FBBA', 'FBBA'))
-DIVERSITY_ROW = ('BAdiv', 'BA diversity')
-
-
 def ticks(size):
     return [10 ** k for k in range(len(str(size))) if 10 ** k <= size]
 
 
-def growth_figure(growth, base, diversity=False, bounded=False):
-    rows = (BOUNDED_ROWS if bounded else ROWS) + ((DIVERSITY_ROW,) if diversity else ())
+def growth_figure(growth, base, bounded=False):
+    rows = BOUNDED_ROWS if bounded else ROWS
     use('grid')
     res, n_grid, strategies = growth['values'], growth['n'], growth['strategies']
     xticks = ticks(growth['group_size'])
@@ -69,7 +66,7 @@ def growth_figure(growth, base, diversity=False, bounded=False):
             ax.set_ylim(-3, 103)
             ax.set_yticks([0, 50, 100])
     for j, s in enumerate(strategies):
-        axes[0, j].set_title(SN[s], fontsize=8.5, fontweight='bold')
+        axes[0, j].set_title(SN.get(s, s), fontsize=8.5, fontweight='bold')
     axes[-1, len(strategies) // 2].set_xlabel('derivations in the group')
     for i, (_, t) in enumerate(rows):
         axes[i, 0].set_ylabel(f'{t}\ncoverage (%)')

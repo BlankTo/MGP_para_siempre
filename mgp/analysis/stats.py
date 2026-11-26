@@ -6,13 +6,14 @@ import numpy as np
 from scipy.stats import binomtest, wilcoxon
 
 from mgp.analysis.data import FACTORS, levels
+from mgp.problems import PROBLEMS, catalog, label, lexical
 
 TN = {'g1': 'G1', 'g2': 'G2', 'nguyen_1': 'N1', 'nguyen_2': 'N2', 'nguyen_3': 'N3', 'nguyen_4': 'N4', 'nguyen_12': 'N12'}
 ORDER = ['g1', 'nguyen_1', 'nguyen_2', 'nguyen_3', 'nguyen_4', 'g2', 'nguyen_12']
 V2_ORDER = ['G1', 'G2', 'N1', 'N2', 'N3', 'N4', 'N12']
 STRATS = ['standard', 'revisit_ic', 'constructive']
 SN = {'standard': 'Standard', 'revisit_ic': 'Revisit IC', 'constructive': 'Constructive'}
-ARCH = {'BA': 'base_fitness', 'BBA': 'bb_snapshot', 'FBBA': 'best_bb'}
+ARCH = {'BA': 'BA_mask', 'BBA': 'BBA_mask', 'FBBA': 'FBBA_mask'}
 GOALS = ('component', 'cooccurrence', 'composite', 'highpower')
 PAR = {'strategy': 'strategy', 'im': '$p_{IM}$', 'size': '$N_0$', 'ratio': 'ratio', 'esel': '$e_{sel}$', 'esur': '$e_{sur}$'}
 SHORT_FMT = {'im': '$p_{{IM}}={}$', 'size': '$N_0={}$', 'ratio': 'ratio {}', 'esel': '$e_{{sel}}={}$', 'esur': '$e_{{sur}}={}$'}
@@ -100,58 +101,36 @@ def bold(s, sig):
 
 @lru_cache(maxsize=None)
 def pieces(target):
-    from mgp.engine.targets import subtarget_specs, lexical_component_ids
-    return tuple((i, text) for i, text, _ in subtarget_specs(target, 2)), tuple(sorted(lexical_component_ids(target)))
+    problem = PROBLEMS[target]
+    return tuple((i, label(terms)) for i, terms in catalog(problem)), tuple(sorted(lexical(problem)))
 
 
 @lru_cache(maxsize=None)
 def cat_info(target):
-    items, lexical = pieces(target)
+    items, lex = pieces(target)
     ids = [i for i, _ in items]
-    lex = set(lexical)
     singles = [i for i in ids if bin(i).count('1') == 1]
     comps = [i for i in singles if i not in lex]
     composites = [i for i in ids if bin(i).count('1') > 1]
     groups = [sum(c) for k in range(2, len(comps) + 1) for c in combinations(comps, k)]
-    return ids, singles, comps, composites, groups
+    highpower = [i for i, text in items if text in ('x1**4', 'x1**5', 'x1**6')]
+    return ids, singles, comps, composites, groups, highpower
 
 
-def coverage(target, masks):
-    _, _, comps, composites, groups = cat_info(target)
+def measures(target, masks):
+    _, _, comps, composites, groups, highpower = cat_info(target)
     m = np.asarray(masks, dtype=np.uint64)
-    bit = lambda i: ((m >> np.uint64(i)) & np.uint64(1)).astype(bool)
+
+    def bit(i):
+        return ((m >> np.uint64(i)) & np.uint64(1)).astype(bool)
     comp = np.mean([bit(i) for i in comps], axis=0) if comps else np.full(len(m), np.nan)
-    compo = np.mean([bit(i) for i in composites], axis=0)
+    compo = np.mean([bit(i) for i in composites], axis=0) if composites else np.full(len(m), np.nan)
     avail = np.zeros(len(m), dtype=np.int64)
     for i in comps:
         avail |= bit(i).astype(np.int64) * i
     co = np.mean([(avail & g) == g for g in groups], axis=0) if groups else np.full(len(m), np.nan)
-    return comp, co, compo
-
-
-def measures(target, masks):
-    comp, co, compo = coverage(target, masks)
-    hp = [i for i, s in pieces(target)[0] if s in ('x1**4', 'x1**5', 'x1**6')]
-    m = np.asarray(masks, dtype=np.uint64)
-    h = np.mean([((m >> np.uint64(i)) & np.uint64(1)).astype(float) for i in hp], axis=0) if hp else np.full(len(m), np.nan)
-    return {'component': comp, 'cooccurrence': co, 'highpower': h, 'composite': compo}
-
-
-def s2_parts(target):
-    items, lexical = pieces(target)
-    compo = [i for i, t in items if (' + ' in t or ' - ' in t.strip('- '))]
-    single = [i for i, t in items if i not in compo and i not in lexical]
-    return single, compo
-
-
-def s2_measures(u, single, compo):
-    u = np.asarray(u, dtype=np.int64)
-    bit = lambda i: ((u >> i) & 1).astype(float)
-    comp = np.mean([bit(i) for i in single], axis=0)
-    sets = [c for k in range(2, len(single) + 1) for c in combinations(single, k)]
-    co = np.mean([np.prod([bit(i) for i in c], axis=0) for c in sets], axis=0)
-    cmp_ = np.mean([bit(i) for i in compo], axis=0)
-    return comp, co, cmp_
+    h = np.mean([bit(i).astype(float) for i in highpower], axis=0) if highpower else np.full(len(m), np.nan)
+    return {'component': comp, 'cooccurrence': co, 'composite': compo, 'highpower': h}
 
 
 def mean_or_nan(v):
